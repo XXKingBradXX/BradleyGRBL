@@ -107,6 +107,9 @@
     <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="ArtworkLibraryDialog.cs" />
+    <Compile Include="SavedJobPackage.cs" />
+    <Compile Include="PreparedJobs.cs" />
     <Compile Include="Autotrace\AutotraceTest.cs">
       <SubType>Form</SubType>
     </Compile>

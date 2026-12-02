@@ -79,6 +79,8 @@ namespace LaserGRBL
 			else
 				Core = new GrblCore(this, PreviewForm, JogForm);
 			ExceptionManager.Core = Core;
+            PreviewForm.AttachOutlineShortcut(runOutlineTraceToolStripMenuItem_Click, AdjustOutlineSpeed);
+            PreparedJobs.Attach(this, Core, fileToolStripMenuItem);
 
 			if (true) //use multi instance trigger
 			{
@@ -1355,22 +1357,13 @@ namespace LaserGRBL
             const decimal tracePercentage = 3m;
             decimal maximumPower = GrblCore.Configuration.MaxPWM;
             decimal tracePower = GrblFile.CalculateTracePower(maximumPower, tracePercentage);
-            decimal defaultTraceSpeed = Settings.GetObject("Outline Trace Speed", Core.JogSpeed);
-            InputBoxResult speedResult = InputBox.Show(
-                this,
-                "Enter outline speed in mm/min (1-100000):",
-                "Outline Trace Speed",
-                defaultTraceSpeed.ToString(CultureInfo.InvariantCulture),
-                ValidateOutlineTraceSpeed);
-
-            if (!speedResult.OK)
+            decimal traceSpeed = Settings.GetObject<decimal>("Outline Trace Speed", Core.JogSpeed);
+            if (traceSpeed < 1m || traceSpeed > 100000m)
+            {
+                MessageBox.Show(this, "Set a valid speed with right-click → Adjust Speed… before tracing.",
+                    "Outline Trace Speed", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
-
-            decimal traceSpeed;
-            if (!TryParseOutlineTraceSpeed(speedResult.Text, out traceSpeed))
-                return;
-
-            Settings.SetObject("Outline Trace Speed", traceSpeed);
+            }
 
             DialogResult confirmation = MessageBox.Show(
                 this,
@@ -1386,6 +1379,26 @@ namespace LaserGRBL
 
             if (confirmation == DialogResult.OK)
                 Core.RunOutlineTrace(tracePower, traceSpeed);
+        }
+
+        private void AdjustOutlineSpeed(object sender, EventArgs e)
+        {
+            decimal defaultTraceSpeed = Settings.GetObject<decimal>("Outline Trace Speed", Core.JogSpeed);
+            InputBoxResult speedResult = InputBox.Show(
+                this,
+                "Enter outline speed in mm/min (1-100000):",
+                "Outline Trace Speed",
+                defaultTraceSpeed.ToString(CultureInfo.InvariantCulture),
+                ValidateOutlineTraceSpeed);
+
+            if (!speedResult.OK)
+                return;
+
+            decimal traceSpeed;
+            if (!TryParseOutlineTraceSpeed(speedResult.Text, out traceSpeed))
+                return;
+
+            Settings.SetObject("Outline Trace Speed", traceSpeed);
         }
 
         private static void ValidateOutlineTraceSpeed(object sender, InputBoxValidatingArgs e)

@@ -995,8 +995,19 @@ namespace LaserGRBL.RasterConverter
 			PreviewLineByLine(bmp);
 		}
 
-		public void GenerateGCode()
-		{
+		public string PreparedSourcePath { get { return mFileName; } }
+        public bool PreparedIsAppend { get { return mAppend; } }
+        public byte[] PreparedWorkingPng()
+        {
+            using (System.IO.MemoryStream memory = new System.IO.MemoryStream())
+            {
+                mOriginal.Save(memory, System.Drawing.Imaging.ImageFormat.Png);
+                return memory.ToArray();
+            }
+        }
+
+        public void GenerateGCode()
+        {
 			if (mSuspended)
 				return;
 

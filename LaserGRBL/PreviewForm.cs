@@ -59,6 +59,82 @@ namespace LaserGRBL
             }
         }
 
+        private OutlineShortcutButton outlineShortcut;
+
+        internal void AttachOutlineShortcut(EventHandler run, EventHandler adjustSpeed)
+        {
+            outlineShortcut = new OutlineShortcutButton();
+            outlineShortcut.Name = "BtnOutlineOnce";
+            outlineShortcut.AccessibleName = "Outline at 3%";
+            outlineShortcut.AccessibleRole = AccessibleRole.PushButton;
+            // Match the custom buttons' unavailable styling without disabling the speed menu.
+            // Left-click still goes through the original preflight and confirmation.
+            outlineShortcut.MouseClick += (sender, e) =>
+            {
+                if (e.Button == MouseButtons.Left && !CustomButtonArea.ButtonPositionUnlocked)
+                    run(sender, e);
+            };
+            ContextMenuStrip menu = new ContextMenuStrip(components);
+            menu.Items.Add("Adjust Speed…", null, adjustSpeed);
+            outlineShortcut.ContextMenuStrip = menu;
+            TT.SetToolTip(outlineShortcut, "Outline at 3% • Single pass • Right-click to adjust speed");
+            CustomButtonArea.Controls.Add(outlineShortcut);
+        }
+
+        private sealed class OutlineShortcutButton : ImageButton
+        {
+            private bool unavailable = true;
+
+            internal OutlineShortcutButton()
+            {
+                SizingMode = SizingModes.StretchImage;
+                RoundedBorders = true;
+                BorderStyle = IconsMgr.LegacyIcons ? BorderStyle.FixedSingle : BorderStyle.None;
+                Size = new Size(49, 49);
+                Margin = new Padding(2);
+                UpdateGlyph();
+            }
+
+            internal void UpdateGlyph()
+            {
+                Image previous = Image;
+                Bitmap glyph = new Bitmap(48, 48);
+                using (Graphics graphics = Graphics.FromImage(glyph))
+                using (Font font = new Font(FontFamily.GenericSansSerif, 21f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (Brush brush = new SolidBrush(ColorScheme.FormForeColor))
+                using (StringFormat format = new StringFormat())
+                {
+                    graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    format.Alignment = StringAlignment.Center;
+                    format.LineAlignment = StringAlignment.Center;
+                    graphics.DrawString("3%", font, brush, new RectangleF(0, 0, 48, 48), format);
+                }
+                Image = glyph;
+                previous?.Dispose();
+            }
+
+            internal void RefreshAvailability(bool available)
+            {
+                if (unavailable == !available)
+                    return;
+                unavailable = !available;
+                Invalidate();
+            }
+
+            protected override bool DrawDisabled() => unavailable || base.DrawDisabled();
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && Image != null)
+                {
+                    Image image = Image;
+                    Image = null;
+                    image.Dispose();
+                }
+                base.Dispose(disposing);
+            }
+        }
+
         private void CreatePanel()
         {
 			if (GrblPanel != null)
@@ -104,9 +180,12 @@ namespace LaserGRBL
 			BtnStop.Enabled = mCore.CanFeedHold;
 			BtnResume.Enabled = mCore.CanResumeHold;
 			BtnZeroing.Enabled = mCore.CanDoZeroing;
-			foreach (CustomButtonIB ib in CustomButtonArea.Controls)
+			foreach (Control item in CustomButtonArea.Controls)
 			{
-                ib.RefreshEnabled();
+                if (item is CustomButtonIB ib)
+                    ib.RefreshEnabled();
+                else if (item is OutlineShortcutButton outline)
+                    outline.RefreshAvailability(mCore.CanRunOutlineTrace && !CustomButtonArea.ButtonPositionUnlocked);
             }
 				
 
@@ -143,7 +222,9 @@ namespace LaserGRBL
 
 		private void RefreshCustomButtons()
 		{
-			CustomButtonArea.Controls.Clear();
+			if (outlineShortcut != null)
+                CustomButtonArea.Controls.Remove(outlineShortcut);
+            CustomButtonArea.Controls.Clear();
 			foreach (CustomButton cb in CustomButtons.Buttons)
 			{
 				CustomButtonIB ib = new CustomButtonIB(mCore, cb, this);
@@ -165,8 +246,9 @@ namespace LaserGRBL
                 }
                 CustomButtonArea.Controls.Add(ib);
 			}
-
-		}
+            if (outlineShortcut != null)
+                CustomButtonArea.Controls.Add(outlineShortcut);
+        }
 
         public List<CustomButtonIB> CustomImageButtons
         {
@@ -476,7 +558,7 @@ namespace LaserGRBL
 					double xInPercent = pRelativeToControl.X / (double)item.Width * 100.0;
 					bool isLastItem = false;
 
-					if (xInPercent > 50.0)
+					if (item is CustomButtonIB && xInPercent > 50.0)
 					{
 						if (++currentIndex >= dst.Controls.Count)
 						{
@@ -549,6 +631,7 @@ namespace LaserGRBL
 		internal void OnColorChange()
 		{
             GrblPanel.OnColorChange();
+            outlineShortcut?.UpdateGlyph();
 		}
 
 		private void BtnZeroing_Click(object sender, EventArgs e)

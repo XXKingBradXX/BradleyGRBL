@@ -656,6 +656,15 @@ namespace LaserGRBL
 
 			try
 			{
+				string artworkRoot = Environment.GetEnvironmentVariable("BRADLEYGRBL_ARTWORK_ROOT");
+                if (filename == null && !String.IsNullOrEmpty(artworkRoot))
+                {
+                    using (ArtworkLibraryDialog library = new ArtworkLibraryDialog(artworkRoot))
+                    {
+                        if (library.ShowDialog(FormsHelper.MainForm) != DialogResult.OK) return;
+                        filename = library.FileName;
+                    }
+                }
 				if (filename == null)
 				{
 					using (OpenFileDialog ofd = new OpenFileDialog())
@@ -688,7 +697,13 @@ namespace LaserGRBL
 
 				if (filename == null) return;
 
-				Logger.LogMessage("OpenFile", "Open {0}", filename);
+				if (System.IO.Path.GetExtension(filename).Equals(".esjob", StringComparison.OrdinalIgnoreCase))
+                {
+                    PreparedJobs.Open(this, filename);
+                    return;
+                }
+                PreparedJobs.NotifyOpening(filename);
+                Logger.LogMessage("OpenFile", "Open {0}", filename);
 				Settings.SetObject("Core.LastOpenFile", filename);
 
 				if (ImageExtensions.Contains(System.IO.Path.GetExtension(filename).ToLowerInvariant())) //import raster image

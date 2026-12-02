@@ -222,7 +222,8 @@ namespace LaserGRBL.RasterConverter
 					StoreSettings();
 					Project.AddSettings(GetActualSettings()); // Store project settings
 
-					IP.GenerateGCode(); //processo asincrono che ritorna con l'evento "OnGenerationComplete"
+					PreparedJobs.BeginRaster(IP, GetActualSettings());
+                    IP.GenerateGCode(); //processo asincrono che ritorna con l'evento "OnGenerationComplete"
 				}
 			}
 		}
@@ -239,7 +240,8 @@ namespace LaserGRBL.RasterConverter
 				{
 					if (IP != null)
 					{
-						if (IP.SelectedTool == ImageProcessor.Tool.Dithering)
+						PreparedJobs.CompleteRaster(mCore, ex);
+                        if (IP.SelectedTool == ImageProcessor.Tool.Dithering)
 							mCore.UsageCounters.Dithering++;
 						else if (IP.SelectedTool == ImageProcessor.Tool.Line2Line)
 							mCore.UsageCounters.Line2Line++;
