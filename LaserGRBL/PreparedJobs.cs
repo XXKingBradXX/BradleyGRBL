@@ -6,6 +6,8 @@ using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Security;
 
 namespace LaserGRBL
 {
@@ -41,7 +43,6 @@ namespace LaserGRBL
         public static void BeginRaster(LaserGRBL.RasterConverter.ImageProcessor processor, Dictionary<string, object> settings)
         {
             current = null; pending = null;
-            if (JobsRoot == null) return;
             try
             {
                 if (processor.PreparedIsAppend) throw new InvalidDataException("Appended/multi-image jobs are not supported by saved-job v1.");
@@ -85,15 +86,16 @@ namespace LaserGRBL
             if (!core.HasProgram || Hash(ProgramBytes(core)) != current.artifacts.Single(x => x.role == "gcode").sha256)
                 throw new InvalidDataException("The program changed after capture. Regenerate a single raster before saving/editing a prepared job.");
         }
-        static string AskName(Form parent, string initial)
+        static string AskName(Form parent, string initial) { return Ask(parent, "Save Prepared Job", "Job name (a new immutable snapshot is saved)", initial, 120); }
+        static string Ask(Form parent, string title, string question, string initial, int maxLength)
         {
             using (Form dialog = new Form())
             {
-                dialog.Text = "Save Prepared Job"; dialog.ClientSize = new Size(440, 112);
+                dialog.Text = title; dialog.ClientSize = new Size(440, 112);
                 dialog.StartPosition = FormStartPosition.CenterParent; dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dialog.MinimizeBox = false; dialog.MaximizeBox = false; dialog.ShowInTaskbar = false;
-                Label label = new Label { Text = "Job name (a new immutable snapshot is saved)", Left = 12, Top = 12, Width = 410 };
-                TextBox name = new TextBox { Text = initial, Left = 12, Top = 36, Width = 410, MaxLength = 120 };
+                Label label = new Label { Text = question, Left = 12, Top = 12, Width = 410 };
+                TextBox name = new TextBox { Text = initial, Left = 12, Top = 36, Width = 410, MaxLength = maxLength };
                 Button save = new Button { Text = "Save", Left = 248, Top = 75, Width = 80, DialogResult = DialogResult.OK };
                 Button cancel = new Button { Text = "Cancel", Left = 342, Top = 75, Width = 80, DialogResult = DialogResult.Cancel };
                 dialog.Controls.AddRange(new Control[] { label, name, save, cancel });
@@ -108,9 +110,62 @@ namespace LaserGRBL
             if (name == null) return;
             JobPackage next = BuildPackage(name, current.source_name, Decode(current, "source"), Decode(current, "working"),
                 Deserialize<List<JobSetting>>(Decode(current, "settings")), Decode(current, "gcode"));
-            WritePackage(next, JobsRoot);
+            if (JobsRoot != null) WritePackage(next, JobsRoot);
+            else
+            {
+                // Away from the station computer: send the job straight to the phone's job server.
+                string line = Settings.GetObject<string>("SavedJobServer", null);
+                if (String.IsNullOrEmpty(line)) line = Ask(parent, "Phone job server", "Paste the server line (address, fingerprint and key):", "", 400);
+                if (String.IsNullOrEmpty(line)) return;
+                Upload(line.Trim(), next);
+                Settings.SetObject("SavedJobServer", line.Trim());
+            }
             current = next;
-            MessageBox.Show(parent, "Saved prepared job: " + name + "\nThe dashboard Saved Jobs library will show it shortly.\nNo machine was started.", "Prepared Job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(parent, "Saved prepared job: " + name + "\nOn the phone, press Check for new jobs.\nNo machine was started.", "Prepared Job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        static readonly Dictionary<string, string> pinned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>PUT the package to the phone job server. line = "https://host:port SHA1-FINGERPRINT KEY".
+        /// The server uses its own certificate, so it is trusted only by that exact fingerprint.</summary>
+        public static void Upload(string line, JobPackage package)
+        {
+            Validate(package);
+            string[] part = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (part.Length != 3) throw new InvalidDataException("The server line needs three parts: address, fingerprint and key.");
+            Uri server = new Uri(part[0]);
+            lock (pinned)
+            {
+                if (pinned.Count == 0)
+                {
+                    RemoteCertificateValidationCallback previous = ServicePointManager.ServerCertificateValidationCallback;
+                    ServicePointManager.ServerCertificateValidationCallback = delegate (object sender, System.Security.Cryptography.X509Certificates.X509Certificate cert, System.Security.Cryptography.X509Certificates.X509Chain chain, SslPolicyErrors errors)
+                    {
+                        HttpWebRequest request = sender as HttpWebRequest; string want;
+                        lock (pinned)
+                            if (request != null && pinned.TryGetValue(request.RequestUri.Authority, out want))
+                                return cert != null && String.Equals(cert.GetCertHashString(), want, StringComparison.OrdinalIgnoreCase);
+                        return previous != null ? previous(sender, cert, chain, errors) : errors == SslPolicyErrors.None;
+                    };
+                }
+                pinned[server.Authority] = part[1].Replace(":", "");
+            }
+            // .NET 4.0 apps default to old TLS; 3072 is TLS 1.2.
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            HttpWebRequest put = (HttpWebRequest)WebRequest.Create(new Uri(server, "/publish/v1/jobs/" + package.job_id));
+            put.Method = "PUT"; put.ContentType = "application/json"; put.Timeout = 30000;
+            put.Headers[HttpRequestHeader.Authorization] = "Bearer " + part[2];
+            byte[] body = Serialize(package);
+            put.ContentLength = body.Length;
+            try
+            {
+                using (Stream stream = put.GetRequestStream()) stream.Write(body, 0, body.Length);
+                using (put.GetResponse()) { }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                if (response != null && response.StatusCode == HttpStatusCode.Unauthorized) Settings.SetObject("SavedJobServer", null);
+                throw new InvalidDataException("The phone job server did not take the job (" + (response != null ? (int)response.StatusCode + " " + response.StatusDescription : ex.Message) + "). Nothing was saved.");
+            }
         }
         public static void Open(GrblCore core, string filename)
         {
@@ -136,7 +191,6 @@ namespace LaserGRBL
         }
         public static void Attach(Form parent, GrblCore core, ToolStripMenuItem fileMenu)
         {
-            if (JobsRoot == null) return;
             ToolStripMenuItem save = new ToolStripMenuItem("Save Prepared Job...");
             ToolStripMenuItem edit = new ToolStripMenuItem("Edit Saved Artwork...");
             save.Click += delegate { TryAction(parent, delegate { Save(parent, core); }); };
