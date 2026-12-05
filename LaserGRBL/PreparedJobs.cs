@@ -87,7 +87,7 @@ namespace LaserGRBL
                 throw new InvalidDataException("The program changed after capture. Regenerate a single raster before saving/editing a prepared job.");
         }
         static string AskName(Form parent, string initial) { return Ask(parent, "Save Prepared Job", "Job name (a new immutable snapshot is saved)", initial, 120); }
-        static string Ask(Form parent, string title, string question, string initial, int maxLength)
+        internal static string Ask(Form parent, string title, string question, string initial, int maxLength)
         {
             using (Form dialog = new Form())
             {

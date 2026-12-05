@@ -59,11 +59,29 @@ namespace LaserGRBL
             }
         }
 
-        private OutlineShortcutButton outlineShortcut;
+        private OutlineShortcutButton outlineShortcut, alignShortcut;
+
+        internal void AttachCameraAlign(EventHandler run, EventHandler setAddress)
+        {
+            alignShortcut = new OutlineShortcutButton("Align", 14f);
+            alignShortcut.Name = "BtnCameraAlign";
+            alignShortcut.AccessibleName = "Align job to the net";
+            alignShortcut.AccessibleRole = AccessibleRole.PushButton;
+            alignShortcut.MouseClick += (sender, e) =>
+            {
+                if (e.Button == MouseButtons.Left && !CustomButtonArea.ButtonPositionUnlocked)
+                    run(sender, e);
+            };
+            ContextMenuStrip menu = new ContextMenuStrip(components);
+            menu.Items.Add("Set Camera Page…", null, setAddress);
+            alignShortcut.ContextMenuStrip = menu;
+            TT.SetToolTip(alignShortcut, "Align: camera finds the net, job moves onto the logo spot (machine doesn't move) • Right-click to set the camera page");
+            CustomButtonArea.Controls.Add(alignShortcut);
+        }
 
         internal void AttachOutlineShortcut(EventHandler run, EventHandler adjustSpeed)
         {
-            outlineShortcut = new OutlineShortcutButton();
+            outlineShortcut = new OutlineShortcutButton("3%", 21f);
             outlineShortcut.Name = "BtnOutlineOnce";
             outlineShortcut.AccessibleName = "Outline at 3%";
             outlineShortcut.AccessibleRole = AccessibleRole.PushButton;
@@ -84,9 +102,13 @@ namespace LaserGRBL
         private sealed class OutlineShortcutButton : ImageButton
         {
             private bool unavailable = true;
+            private readonly string glyphText;
+            private readonly float glyphSize;
 
-            internal OutlineShortcutButton()
+            internal OutlineShortcutButton(string text, float size)
             {
+                glyphText = text;
+                glyphSize = size;
                 SizingMode = SizingModes.StretchImage;
                 RoundedBorders = true;
                 BorderStyle = IconsMgr.LegacyIcons ? BorderStyle.FixedSingle : BorderStyle.None;
@@ -100,14 +122,14 @@ namespace LaserGRBL
                 Image previous = Image;
                 Bitmap glyph = new Bitmap(48, 48);
                 using (Graphics graphics = Graphics.FromImage(glyph))
-                using (Font font = new Font(FontFamily.GenericSansSerif, 21f, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (Font font = new Font(FontFamily.GenericSansSerif, glyphSize, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (Brush brush = new SolidBrush(ColorScheme.FormForeColor))
                 using (StringFormat format = new StringFormat())
                 {
                     graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                     format.Alignment = StringAlignment.Center;
                     format.LineAlignment = StringAlignment.Center;
-                    graphics.DrawString("3%", font, brush, new RectangleF(0, 0, 48, 48), format);
+                    graphics.DrawString(glyphText, font, brush, new RectangleF(0, 0, 48, 48), format);
                 }
                 Image = glyph;
                 previous?.Dispose();
@@ -184,6 +206,8 @@ namespace LaserGRBL
 			{
                 if (item is CustomButtonIB ib)
                     ib.RefreshEnabled();
+                else if (item == alignShortcut)
+                    alignShortcut.RefreshAvailability(mCore.HasProgram && mCore.CanLoadNewFile && !CustomButtonArea.ButtonPositionUnlocked);
                 else if (item is OutlineShortcutButton outline)
                     outline.RefreshAvailability(mCore.CanRunOutlineTrace && !CustomButtonArea.ButtonPositionUnlocked);
             }
@@ -222,7 +246,9 @@ namespace LaserGRBL
 
 		private void RefreshCustomButtons()
 		{
-			if (outlineShortcut != null)
+			if (alignShortcut != null)
+                CustomButtonArea.Controls.Remove(alignShortcut);
+            if (outlineShortcut != null)
                 CustomButtonArea.Controls.Remove(outlineShortcut);
             CustomButtonArea.Controls.Clear();
 			foreach (CustomButton cb in CustomButtons.Buttons)
@@ -246,6 +272,8 @@ namespace LaserGRBL
                 }
                 CustomButtonArea.Controls.Add(ib);
 			}
+            if (alignShortcut != null)
+                CustomButtonArea.Controls.Add(alignShortcut);
             if (outlineShortcut != null)
                 CustomButtonArea.Controls.Add(outlineShortcut);
         }
@@ -632,6 +660,7 @@ namespace LaserGRBL
 		{
             GrblPanel.OnColorChange();
             outlineShortcut?.UpdateGlyph();
+            alignShortcut?.UpdateGlyph();
 		}
 
 		private void BtnZeroing_Click(object sender, EventArgs e)

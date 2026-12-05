@@ -16,6 +16,8 @@ namespace LaserGRBL.ComWrapper
 	class Telnet : IComWrapper
 	{
 		private string mAddress;
+		// GRBL answers status polls several times a second, but the Ortur says nothing while homing, so allow 30 s.
+		internal static int SilenceMs = 30000;
 
 		private System.Net.Sockets.TcpClient cln;
 		BinaryWriter bwriter;
@@ -41,6 +43,7 @@ namespace LaserGRBL.ComWrapper
 			ComLogger.Log("com", string.Format("Open {0} {1}", mAddress, GetResetDiagnosticString()));
 
 			cln.Connect(IPHelper.Parse(mAddress));
+			cln.ReceiveTimeout = SilenceMs;
 
 			Stream cst = cln.GetStream();
 			bwriter = new BinaryWriter(cst);
@@ -108,16 +111,21 @@ namespace LaserGRBL.ComWrapper
 			swriter.Flush();
 		}
 
+		// A lost link must not surface as IOException: the core ignores those (CH340 workaround) and would wait forever.
 		public string ReadLineBlocking()
 		{
-			string rv = null;
-			while (IsOpen && rv == null) //wait for disconnect or data
+			if (!IsOpen) return null;
+			string rv;
+			try { rv = sreader.ReadLine(); }
+			catch (IOException ex)
 			{
-				rv = sreader.ReadLine();
-
-				if (rv == null)
-					System.Threading.Thread.Sleep(1);
+				System.Net.Sockets.SocketException socket = ex.InnerException as System.Net.Sockets.SocketException;
+				if (socket != null && socket.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut)
+					throw new InvalidOperationException(String.Format("Connection lost: no answer from {0} for {1} s", mAddress, SilenceMs / 1000));
+				throw;
 			}
+			if (rv == null)
+				throw new InvalidOperationException(String.Format("Connection lost: {0} closed the connection", mAddress));
 
             ComLogger.Log("rx", rv);
 			return rv;

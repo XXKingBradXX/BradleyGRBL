@@ -79,6 +79,8 @@ namespace LaserGRBL
 			else
 				Core = new GrblCore(this, PreviewForm, JogForm);
 			ExceptionManager.Core = Core;
+            PreviewForm.AttachCameraAlign((alignSender, alignArgs) => CameraAlign.Run(this, Core),
+                (alignSender, alignArgs) => CameraAlign.SetAddress(this));
             PreviewForm.AttachOutlineShortcut(runOutlineTraceToolStripMenuItem_Click, AdjustOutlineSpeed);
             PreparedJobs.Attach(this, Core, fileToolStripMenuItem);
 

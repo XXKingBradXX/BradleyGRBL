@@ -110,6 +110,7 @@
     <Compile Include="ArtworkLibraryDialog.cs" />
     <Compile Include="SavedJobPackage.cs" />
     <Compile Include="PreparedJobs.cs" />
+    <Compile Include="CameraAlign.cs" />
     <Compile Include="Autotrace\AutotraceTest.cs">
       <SubType>Form</SubType>
     </Compile>
