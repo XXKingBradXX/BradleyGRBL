@@ -1,14 +1,15 @@
-// Align button: ask the measuring page (camera over the bed) where the net's logo is, then slide and turn the
-// loaded job onto it. Only the job on screen changes: nothing is sent to the machine.
+// Align button: ask the measuring page (camera over the bed) where the net's logo is, then turn the job's image to
+// match and reopen it in the image importer, placed on the logo spot. Nothing is sent to the machine.
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace LaserGRBL
@@ -22,12 +23,11 @@ namespace LaserGRBL
             [DataMember] public string photo, error;
         }
 
-        static readonly Regex Word = new Regex(@"([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))");
-        static readonly string aligned = Path.Combine(Path.GetTempPath(),
-            "engraving-aligned-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".nc");
-        // The job as it was before the first Align, so aligning again starts from it rather than adding turns up.
-        static List<string> original;
-        static double centreX, centreY;
+        static readonly string alignedImage = Path.Combine(Path.GetTempPath(),
+            "engraving-aligned-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".png");
+        // The image job as it was before the first Align, so aligning again starts from it rather than adding turns up.
+        static byte[] baseImage;
+        static Dictionary<string, object> baseSettings;
 
         public static void Run(Form parent, GrblCore core)
         {
@@ -37,28 +37,62 @@ namespace LaserGRBL
                     throw new InvalidDataException("Load the job first, and wait until nothing is running.");
                 string page = Settings.GetObject<string>("Camera Page", null);
                 if (String.IsNullOrEmpty(page) && (page = SetAddress(parent)) == null) return;
-                if (original == null || !String.Equals(Settings.GetObject<string>("Core.LastOpenFile", null), aligned, StringComparison.OrdinalIgnoreCase))
+                if (baseImage == null || !String.Equals(Settings.GetObject<string>("Core.LastOpenFile", null), alignedImage, StringComparison.OrdinalIgnoreCase))
                 {
-                    ProgramRange.XYRange burn = core.LoadedFile.Range.DrawingRange;
-                    if (!burn.ValidRange) throw new InvalidDataException("This job never turns the laser on, so there is nothing to line up.");
-                    original = core.LoadedFile.Commands.Select(c => c.Command).ToList();
-                    centreX = (double)(burn.X.Min + burn.X.Max) / 2;
-                    centreY = (double)(burn.Y.Min + burn.Y.Max) / 2;
+                    try { PreparedJobs.CurrentRaster(core, out baseImage, out baseSettings); }
+                    catch (InvalidDataException ex)
+                    {
+                        baseImage = null;
+                        throw new InvalidDataException("Align works on image jobs: open the logo image (or a saved job) and create it first.\n\n" + ex.Message);
+                    }
                 }
                 Answer answer;
                 Cursor.Current = Cursors.WaitCursor;
                 try { answer = Ask(page); }
                 finally { Cursor.Current = Cursors.Default; }
-                File.WriteAllLines(aligned, Place(original, centreX, centreY, answer));
-                core.OpenFile(aligned, false);
+                SizeF size;
+                using (Bitmap image = new Bitmap(new MemoryStream(baseImage)))
+                {
+                    float mmPerPx = Convert.ToSingle(baseSettings["GrayScaleConversion.Gcode.ImageSize.W"], CultureInfo.InvariantCulture) / image.Width;
+                    using (Bitmap turned = Turn(image, answer.turn_deg))
+                    {
+                        turned.SetResolution(25.4f / mmPerPx, 25.4f / mmPerPx); // for importer tools that size by DPI
+                        turned.Save(alignedImage, ImageFormat.Png);
+                        size = new SizeF(turned.Width * mmPerPx, turned.Height * mmPerPx);
+                    }
+                }
+                foreach (KeyValuePair<string, object> setting in baseSettings) Settings.SetObject(setting.Key, setting.Value);
+                // shortcut: the logo is taken to be the image centre; crop the image tight if a margin is lopsided.
+                Settings.SetObject("GrayScaleConversion.Gcode.ImageSize.W", size.Width);
+                Settings.SetObject("GrayScaleConversion.Gcode.ImageSize.H", size.Height);
+                Settings.SetObject("GrayScaleConversion.Gcode.Offset.X", (float)answer.x - size.Width / 2);
+                Settings.SetObject("GrayScaleConversion.Gcode.Offset.Y", (float)answer.y - size.Height / 2);
                 MessageBox.Show(parent, String.Format(CultureInfo.InvariantCulture,
-                    "Job centred on the logo spot X{0:0.0} Y{1:0.0} and turned {2:+0.0;-0.0;0.0}°.\nNothing moved on the machine: press Outline at 3% to check it on the net.\n\n(The camera had moved {3:0.0} mm since calibration; that is corrected.)",
+                    "Logo spot X{0:0.0} Y{1:0.0}, handle turned {2:+0.0;-0.0;0.0}°.\n\nThe image opens next, turned to match. Press Create, then OK: size and offset are filled in. Then press 3% to check it on the net.\n\n(The camera had moved {3:0.0} mm since calibration; that is corrected.)",
                     answer.x, answer.y, answer.turn_deg, answer.camera_moved_mm), "Align", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                core.OpenFile(alignedImage, false);
             }
             catch (InvalidDataException ex)
             {
                 MessageBox.Show(parent, ex.Message, "Align: job not moved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        /// <summary>The image turned turn_deg anticlockwise (as seen on the bed) on a canvas just big enough to hold it.</summary>
+        public static Bitmap Turn(Bitmap image, double turnDeg)
+        {
+            double a = turnDeg * Math.PI / 180, cos = Math.Abs(Math.Cos(a)), sin = Math.Abs(Math.Sin(a));
+            Bitmap turned = new Bitmap((int)Math.Round(image.Width * cos + image.Height * sin),
+                                       (int)Math.Round(image.Width * sin + image.Height * cos), PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(turned))
+            {
+                g.Clear(Color.Transparent); // the importer flattens transparency to white, so the new corners don't burn
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.TranslateTransform(turned.Width / 2f, turned.Height / 2f);
+                g.RotateTransform((float)-turnDeg); // screen y points down, so anticlockwise on the bed is negative here
+                g.DrawImage(image, -image.Width / 2f, -image.Height / 2f, image.Width, image.Height);
+            }
+            return turned;
         }
 
         public static string SetAddress(Form parent)
@@ -107,67 +141,6 @@ namespace LaserGRBL
                     throw new InvalidDataException("The camera page answered something Align can't read. Is it the latest version (with /align)?");
                 }
             }
-        }
-
-        /// <summary>The job's G-code moved so (centreX, centreY) lands on the answer's x, y and turned turn_deg
-        /// anticlockwise about it. Absolute millimetre jobs only: anything that would shift the coordinates is refused.</summary>
-        public static List<string> Place(IEnumerable<string> lines, double centreX, double centreY, Answer to)
-        {
-            double turn = to.turn_deg * Math.PI / 180, cos = Math.Cos(turn), sin = Math.Sin(turn);
-            double x = 0, y = 0; // LaserGRBL starts its own preview at 0,0 too
-            List<string> result = new List<string>();
-            foreach (string line in lines)
-            {
-                string code = line;
-                int comment = code.IndexOfAny(new[] { ';', '(' });
-                if (comment >= 0) code = code.Substring(0, comment);
-                code = code.Trim();
-                if (code.Length == 0) continue;
-                if (code.StartsWith("$") || Word.Replace(code, "").Trim().Length > 0)
-                    throw new InvalidDataException("Align can't move this job line: " + line);
-                List<KeyValuePair<char, string>> words = Word.Matches(code).Cast<Match>()
-                    .Select(m => new KeyValuePair<char, string>(Char.ToUpperInvariant(m.Groups[1].Value[0]), m.Groups[2].Value)).ToList();
-                double i = 0, j = 0;
-                foreach (KeyValuePair<char, string> w in words)
-                {
-                    double v = Double.Parse(w.Value, CultureInfo.InvariantCulture);
-                    if (w.Key == 'G' && ShiftsCoordinates(v))
-                        throw new InvalidDataException("The job uses G" + w.Value + " (relative moves, inches, homing or offsets), so Align can't move it.");
-                    if (w.Key == 'X') x = v; else if (w.Key == 'Y') y = v; else if (w.Key == 'I') i = v; else if (w.Key == 'J') j = v;
-                }
-                double dx = x - centreX, dy = y - centreY;
-                List<string> output = new List<string>();
-                bool point = false, arc = false;
-                foreach (KeyValuePair<char, string> w in words)
-                {
-                    if (w.Key == 'X' || w.Key == 'Y')
-                    {
-                        if (!point) output.Add("X" + Mm(to.x + dx * cos - dy * sin) + " Y" + Mm(to.y + dx * sin + dy * cos));
-                        point = true;
-                    }
-                    else if (w.Key == 'I' || w.Key == 'J')
-                    {
-                        if (!arc) output.Add("I" + Mm(i * cos - j * sin) + " J" + Mm(i * sin + j * cos));
-                        arc = true;
-                    }
-                    else output.Add(w.Key + w.Value);
-                }
-                result.Add(String.Join(" ", output));
-            }
-            return result;
-        }
-
-        static bool ShiftsCoordinates(double g)
-        {
-            double code = Math.Floor(g);
-            return (code == 91 && g != 91.1) || new double[] { 10, 18, 19, 20, 28, 30, 53, 92 }.Contains(code);
-        }
-
-        static string Mm(double v)
-        {
-            v = Math.Round(v, 3);
-            if (v == 0) v = 0; // no "-0"
-            return v.ToString("0.###", CultureInfo.InvariantCulture);
         }
     }
 }

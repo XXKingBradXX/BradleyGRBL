@@ -86,6 +86,13 @@ namespace LaserGRBL
             if (!core.HasProgram || Hash(ProgramBytes(core)) != current.artifacts.Single(x => x.role == "gcode").sha256)
                 throw new InvalidDataException("The program changed after capture. Regenerate a single raster before saving/editing a prepared job.");
         }
+        /// <summary>The image and importer settings behind the loaded job, for Align to turn and place it.</summary>
+        internal static void CurrentRaster(GrblCore core, out byte[] working, out Dictionary<string, object> settings)
+        {
+            RequireCapturedProgram(core);
+            working = Decode(current, "working");
+            settings = DecodeSettings(Decode(current, "settings"));
+        }
         static string AskName(Form parent, string initial) { return Ask(parent, "Save Prepared Job", "Job name (a new immutable snapshot is saved)", initial, 120); }
         internal static string Ask(Form parent, string title, string question, string initial, int maxLength)
         {
